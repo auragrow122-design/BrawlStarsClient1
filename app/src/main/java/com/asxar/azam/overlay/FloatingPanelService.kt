@@ -24,6 +24,7 @@ import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -33,7 +34,9 @@ import com.asxar.azam.MainActivity
 import com.asxar.azam.R
 import com.asxar.azam.data.AccentTheme
 import com.asxar.azam.data.AppPreferences
+import com.asxar.azam.data.ArenaWorldTheme
 import com.asxar.azam.data.AsxarState
+import com.asxar.azam.data.PlayerSkinStyle
 import com.asxar.azam.telemetry.DeviceTelemetry
 import com.asxar.azam.telemetry.LiveFpsTracker
 import kotlinx.coroutines.CoroutineScope
@@ -48,6 +51,13 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+private enum class HudModCategory(val label: String) {
+    COMBAT("Combat"),
+    VISUALS("Visuals"),
+    CUSTOM("Custom"),
+    MISC("Misc")
+}
+
 class FloatingPanelService : Service() {
 
     private val serviceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
@@ -58,8 +68,11 @@ class FloatingPanelService : Service() {
     private var expandedCard: LinearLayout? = null
     private var telemetryLine: TextView? = null
     private var safeZoneBadge: TextView? = null
-    private var hudToggleBtn: TextView? = null
+    private var modulesContainer: LinearLayout? = null
     private var layoutParams: WindowManager.LayoutParams? = null
+
+    private val tabButtons = LinkedHashMap<HudModCategory, TextView>()
+    private var activeCategory = HudModCategory.COMBAT
 
     private var isExpanded = true
     private var latestFps = 60
@@ -83,7 +96,7 @@ class FloatingPanelService : Service() {
         observePreferences()
 
         prefs.update { it.copy(overlayRunning = true) }
-        prefs.appendLog("Floating overlay panel started")
+        prefs.appendLog("Floating Mod Menu HUD started")
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -105,7 +118,7 @@ class FloatingPanelService : Service() {
         }
         rootContainer = null
         prefs.update { it.copy(overlayRunning = false) }
-        prefs.appendLog("Floating overlay panel stopped")
+        prefs.appendLog("Floating Mod Menu HUD stopped")
         super.onDestroy()
     }
 
@@ -176,8 +189,8 @@ class FloatingPanelService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = dp(16)
-            y = dp(48)
+            x = dp(12)
+            y = dp(38)
         }
         layoutParams = params
 
@@ -186,36 +199,38 @@ class FloatingPanelService : Service() {
         }
         rootContainer = root
 
-        // Collapsed Floating Orb (44dp neon pill)
+        // Collapsed Floating Mod Menu Orb
         val orb = TextView(this).apply {
             text = "BS"
             textSize = 13f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             setTextColor(Color.parseColor("#FF2E4C"))
             gravity = Gravity.CENTER
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setPadding(dp(13), dp(11), dp(13), dp(11))
             visibility = if (isExpanded) View.GONE else View.VISIBLE
             setOnClickListener { toggleExpanded(true) }
         }
         collapsedOrb = orb
 
-        // Expanded Transparent HUD Panel
+        // Expanded Floating Mod Menu Card
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(10), dp(12), dp(10))
             visibility = if (isExpanded) View.VISIBLE else View.GONE
+            layoutParams = LinearLayout.LayoutParams(dp(262), LinearLayout.LayoutParams.WRAP_CONTENT)
         }
         expandedCard = card
 
-        // Header row (drag handle + collapse button)
+        // Header Row (drag handle + collapse button)
         val headerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(3))
         }
 
         val titleView = TextView(this).apply {
-            text = "BRAWL STARS CLIENT"
-            textSize = 12f
+            text = "BRAWL STARS MOD MENU"
+            textSize = 11.5f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
             setTextColor(Color.parseColor("#F1F5F9"))
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -223,7 +238,7 @@ class FloatingPanelService : Service() {
 
         val collapseBtn = TextView(this).apply {
             text = "—"
-            textSize = 14f
+            textSize = 15f
             setTextColor(Color.parseColor("#94A3B8"))
             setPadding(dp(10), dp(2), dp(6), dp(2))
             setOnClickListener { toggleExpanded(false) }
@@ -232,50 +247,85 @@ class FloatingPanelService : Service() {
         headerRow.addView(titleView)
         headerRow.addView(collapseBtn)
 
-        // Live Telemetry Line (FPS / RAM / Battery)
+        // Live Real Telemetry Strip
         val telemetry = TextView(this).apply {
-            text = "FPS 60 · RAM -- · BAT --%"
-            textSize = 11f
+            text = "60fps/60Hz · --MB · --°C"
+            textSize = 10f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
-            setTextColor(Color.parseColor("#7DD3FC"))
-            setPadding(0, dp(6), 0, dp(6))
+            setTextColor(Color.parseColor("#C084FC"))
+            setPadding(0, dp(1), 0, dp(2))
         }
         telemetryLine = telemetry
 
-        // Safe-Zone Status Indicator
         val safeBadge = TextView(this).apply {
-            text = "Safe Zone: ON (Controls Clear)"
-            textSize = 10f
+            text = "Real HUD/120Hz · Combat/Visuals: Training Mode"
+            textSize = 9f
             setTextColor(Color.parseColor("#34D399"))
-            setPadding(0, 0, 0, dp(8))
+            setPadding(0, 0, 0, dp(6))
         }
         safeZoneBadge = safeBadge
 
-        // Quick Action Row
+        // 4 Category Tabs Row
+        val tabsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 0, 0, dp(6))
+        }
+        tabButtons.clear()
+        HudModCategory.entries.forEachIndexed { index, category ->
+            val tabBtn = TextView(this).apply {
+                text = category.label
+                textSize = 10f
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                setPadding(dp(4), dp(6), dp(4), dp(6))
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener {
+                    activeCategory = category
+                    renderCategoryModules(prefs.state.value)
+                    updateTabVisuals()
+                    scheduleAutoCollapse()
+                }
+            }
+            tabButtons[category] = tabBtn
+            tabsRow.addView(tabBtn)
+            if (index < HudModCategory.entries.lastIndex) {
+                tabsRow.addView(spacer(dp(4)))
+            }
+        }
+
+        // Scrollable Module Switches Container
+        val modulesScroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(212)
+            )
+            isVerticalScrollBarEnabled = false
+        }
+
+        val modList = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        modulesContainer = modList
+        modulesScroll.addView(modList)
+
+        // Bottom Action Row
         val actionsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(8), 0, 0)
         }
 
-        val toggleSafeBtn = buildChipButton("Safe", "#A855F7") {
-            prefs.update { it.copy(safeTouchZonesEnabled = !it.safeTouchZonesEnabled) }
-            scheduleAutoCollapse()
+        val openTrainingBtn = buildChipButton("Arena", "#FF2E4C") {
+            openAppRoute("panel/training_client")
         }
-        hudToggleBtn = toggleSafeBtn
-
-        val openAppBtn = buildChipButton("App", "#C084FC") {
-            val openIntent = Intent(this, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            }
-            startActivity(openIntent)
-            toggleExpanded(false)
+        val openAppBtn = buildChipButton("App", "#A855F7") {
+            openAppRoute(null)
         }
-
         val closeBtn = buildChipButton("Exit", "#FB7185") {
             stopSelf()
         }
 
-        actionsRow.addView(toggleSafeBtn)
+        actionsRow.addView(openTrainingBtn)
         actionsRow.addView(spacer(dp(6)))
         actionsRow.addView(openAppBtn)
         actionsRow.addView(spacer(dp(6)))
@@ -284,12 +334,14 @@ class FloatingPanelService : Service() {
         card.addView(headerRow)
         card.addView(telemetry)
         card.addView(safeBadge)
+        card.addView(tabsRow)
+        card.addView(modulesScroll)
         card.addView(actionsRow)
 
         root.addView(orb)
         root.addView(card)
 
-        // Attach finger drag + edge snap listener to root
+        // Attach drag listener to Orb & Header Row
         val touchSlop = ViewConfiguration.get(this).scaledTouchSlop
         var initialX = 0
         var initialY = 0
@@ -345,13 +397,241 @@ class FloatingPanelService : Service() {
             }
         }
 
-        root.setOnTouchListener(dragListener)
         orb.setOnTouchListener(dragListener)
-        card.setOnTouchListener(dragListener)
+        headerRow.setOnTouchListener(dragListener)
 
         applyStyling(state)
         windowManager.addView(root, params)
         scheduleAutoCollapse()
+    }
+
+    private fun renderCategoryModules(state: AsxarState) {
+        val container = modulesContainer ?: return
+        container.removeAllViews()
+        val m = state.modMenu
+
+        when (activeCategory) {
+            HudModCategory.COMBAT -> {
+                addToggle(container, "AimBot", m.aimBot, "#FF2E4C") {
+                    prefs.updateModMenu { it.copy(aimBot = !it.aimBot) }
+                }
+                addToggle(container, "Aim Assist", m.aimAssist, "#A855F7") {
+                    prefs.updateModMenu { it.copy(aimAssist = !it.aimAssist) }
+                }
+                addToggle(container, "Auto Attack", m.autoAttack, "#FF2E4C") {
+                    prefs.updateModMenu { it.copy(autoAttack = !it.autoAttack) }
+                }
+                addToggle(container, "Trigger Bot", m.triggerBot, "#A855F7") {
+                    prefs.updateModMenu { it.copy(triggerBot = !it.triggerBot) }
+                }
+                addToggle(container, "Auto Dodge", m.autoDodge, "#10B981") {
+                    prefs.updateModMenu { it.copy(autoDodge = !it.autoDodge) }
+                }
+                addToggle(container, "Kill Aura", m.killAura, "#FF2E4C") {
+                    prefs.updateModMenu { it.copy(killAura = !it.killAura) }
+                }
+                addToggle(container, "Auto Super", m.autoSuper, "#F59E0B") {
+                    prefs.updateModMenu { it.copy(autoSuper = !it.autoSuper) }
+                }
+                addToggle(container, "Auto Hypercharge", m.autoHypercharge, "#A855F7") {
+                    prefs.updateModMenu { it.copy(autoHypercharge = !it.autoHypercharge) }
+                }
+                addToggle(container, "Mortis Chain", m.mortisChain, "#FF2E4C") {
+                    prefs.updateModMenu { it.copy(mortisChain = !it.mortisChain) }
+                }
+                addToggle(container, "Nani Control", m.naniControl, "#A855F7") {
+                    prefs.updateModMenu { it.copy(naniControl = !it.naniControl) }
+                }
+                addToggle(container, "Auto Goal", m.autoGoal, "#10B981") {
+                    prefs.updateModMenu { it.copy(autoGoal = !it.autoGoal) }
+                }
+                addToggle(container, "Auto Farm", m.autoFarm, "#F59E0B") {
+                    prefs.updateModMenu { it.copy(autoFarm = !it.autoFarm) }
+                }
+            }
+
+            HudModCategory.VISUALS -> {
+                addToggle(container, "ESP", m.esp, "#FF2E4C") {
+                    prefs.updateModMenu { it.copy(esp = !it.esp) }
+                }
+                addToggle(container, "Chams", m.chams, "#A855F7") {
+                    prefs.updateModMenu { it.copy(chams = !it.chams) }
+                }
+                addToggle(container, "Enemy Ammo", m.enemyAmmo, "#F59E0B") {
+                    prefs.updateModMenu { it.copy(enemyAmmo = !it.enemyAmmo) }
+                }
+                addToggle(container, "Player Markers", m.playerMarkers, "#FF2E4C") {
+                    prefs.updateModMenu { it.copy(playerMarkers = !it.playerMarkers) }
+                }
+                addToggle(container, "Attack Range", m.attackRange, "#A855F7") {
+                    prefs.updateModMenu { it.copy(attackRange = !it.attackRange) }
+                }
+                addToggle(container, "Tracers", m.tracers, "#FF2E4C") {
+                    prefs.updateModMenu { it.copy(tracers = !it.tracers) }
+                }
+                addToggle(container, "Trap Markers", m.trapMarkers, "#F59E0B") {
+                    prefs.updateModMenu { it.copy(trapMarkers = !it.trapMarkers) }
+                }
+                addToggle(container, "Teammate HP", m.teammateHp, "#10B981") {
+                    prefs.updateModMenu { it.copy(teammateHp = !it.teammateHp) }
+                }
+                addToggle(container, "Respawn Timer", m.respawnTimer, "#A855F7") {
+                    prefs.updateModMenu { it.copy(respawnTimer = !it.respawnTimer) }
+                }
+                addToggle(container, "DPS Counter", m.dpsCounter, "#FF2E4C") {
+                    prefs.updateModMenu { it.copy(dpsCounter = !it.dpsCounter) }
+                }
+                addToggle(container, "Ball Trajectory", m.ballTrajectory, "#10B981") {
+                    prefs.updateModMenu { it.copy(ballTrajectory = !it.ballTrajectory) }
+                }
+                addToggle(container, "Screen Boxes (Overlay)", state.enemyHighlightEnabled, "#FF2E4C") {
+                    prefs.update { it.copy(enemyHighlightEnabled = !it.enemyHighlightEnabled) }
+                }
+            }
+
+            HudModCategory.CUSTOM -> {
+                addActionRow(container, "Skin Changer", m.skinStyle.label, "#A855F7") {
+                    val values = PlayerSkinStyle.entries
+                    val next = values[(m.skinStyle.ordinal + 1) % values.size]
+                    prefs.updateModMenu { it.copy(skinStyle = next) }
+                }
+                addActionRow(container, "World Color", m.worldTheme.label, "#FF2E4C") {
+                    val values = ArenaWorldTheme.entries
+                    val next = values[(m.worldTheme.ordinal + 1) % values.size]
+                    prefs.updateModMenu { it.copy(worldTheme = next) }
+                }
+                addToggle(container, "Custom HUD", m.customHud, "#A855F7") {
+                    prefs.updateModMenu { it.copy(customHud = !it.customHud) }
+                }
+                addToggle(container, "Hit Sound", m.hitSound, "#10B981") {
+                    prefs.updateModMenu { it.copy(hitSound = !it.hitSound) }
+                }
+                addActionRow(container, "Custom Nickname", m.customNickname, "#C084FC") {
+                    openAppRoute("panel/training_client")
+                }
+                addToggle(container, "Background GIF", m.backgroundGif, "#FF2E4C") {
+                    prefs.updateModMenu { it.copy(backgroundGif = !it.backgroundGif) }
+                }
+                addActionRow(container, "Config System", state.tcActivePresetName, "#10B981") {
+                    openAppRoute("panel/training_client")
+                }
+            }
+
+            HudModCategory.MISC -> {
+                addToggle(container, "FPS Counter", m.fpsCounter, "#10B981") {
+                    prefs.updateModMenu { it.copy(fpsCounter = !it.fpsCounter) }
+                    prefs.update { it.copy(showFpsInOverlay = !it.showFpsInOverlay) }
+                }
+                addToggle(container, "Unlock FPS (120Hz)", m.unlockFps, "#FF2E4C") {
+                    prefs.updateModMenu { it.copy(unlockFps = !it.unlockFps) }
+                }
+                addToggle(container, "Disable VSync", m.disableVSync, "#A855F7") {
+                    prefs.updateModMenu { it.copy(disableVSync = !it.disableVSync) }
+                }
+                addToggle(container, "Wider Camera", m.widerCamera, "#38BDF8") {
+                    prefs.updateModMenu {
+                        val wider = !it.widerCamera
+                        it.copy(widerCamera = wider, cameraZoom = if (wider) 0.76f else 1.0f)
+                    }
+                }
+                addToggle(container, "Auto Spin", m.autoSpin, "#F59E0B") {
+                    prefs.updateModMenu { it.copy(autoSpin = !it.autoSpin) }
+                }
+                addToggle(container, "Anti AFK", m.antiAfk, "#10B981") {
+                    prefs.updateModMenu { it.copy(antiAfk = !it.antiAfk) }
+                }
+                addToggle(container, "Follow Ally", m.followAlly, "#A855F7") {
+                    prefs.updateModMenu { it.copy(followAlly = !it.followAlly) }
+                }
+                addToggle(container, "Ping Display", m.pingDisplay, "#38BDF8") {
+                    prefs.updateModMenu { it.copy(pingDisplay = !it.pingDisplay) }
+                }
+                addToggle(container, "Coordinates", m.coordinates, "#C084FC") {
+                    prefs.updateModMenu { it.copy(coordinates = !it.coordinates) }
+                }
+                addToggle(container, "Hide HUD", m.hideHud, "#FF2E4C") {
+                    prefs.updateModMenu { it.copy(hideHud = !it.hideHud) }
+                    toggleExpanded(false)
+                }
+            }
+        }
+    }
+
+    private fun addToggle(
+        parent: LinearLayout,
+        label: String,
+        active: Boolean,
+        hex: String,
+        onClick: () -> Unit
+    ) {
+        val tv = TextView(this).apply {
+            text = "$label  ·  ${if (active) "ON" else "OFF"}"
+            textSize = 10.5f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            setTextColor(Color.parseColor(if (active) "#FFFFFF" else "#94A3B8"))
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor(if (active) "#1C1429" else "#0F1320"))
+                cornerRadius = dp(8).toFloat()
+                setStroke(dp(1), Color.parseColor(if (active) hex else "#1D283E"))
+            }
+            setOnClickListener {
+                onClick()
+                scheduleAutoCollapse()
+            }
+        }
+        parent.addView(tv)
+        parent.addView(verticalGap(dp(4)))
+    }
+
+    private fun addActionRow(
+        parent: LinearLayout,
+        label: String,
+        valueText: String,
+        hex: String,
+        onClick: () -> Unit
+    ) {
+        val tv = TextView(this).apply {
+            text = "$label: $valueText"
+            textSize = 10.5f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            setTextColor(Color.parseColor("#F1F5F9"))
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#161124"))
+                cornerRadius = dp(8).toFloat()
+                setStroke(dp(1), Color.parseColor(hex))
+            }
+            setOnClickListener {
+                onClick()
+                scheduleAutoCollapse()
+            }
+        }
+        parent.addView(tv)
+        parent.addView(verticalGap(dp(4)))
+    }
+
+    private fun updateTabVisuals() {
+        tabButtons.forEach { (cat, btn) ->
+            val selected = cat == activeCategory
+            btn.setTextColor(Color.parseColor(if (selected) "#FFFFFF" else "#94A3B8"))
+            btn.background = GradientDrawable().apply {
+                setColor(Color.parseColor(if (selected) "#261229" else "#0C101C"))
+                cornerRadius = dp(7).toFloat()
+                setStroke(dp(1), Color.parseColor(if (selected) "#FF2E4C" else "#1D283E"))
+            }
+        }
+    }
+
+    private fun openAppRoute(route: String?) {
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            if (route != null) {
+                putExtra("open_route", route)
+            }
+        }
+        startActivity(openIntent)
+        toggleExpanded(false)
     }
 
     private fun toggleExpanded(expand: Boolean) {
@@ -409,13 +689,12 @@ class FloatingPanelService : Service() {
     ): Pair<Int, Int> {
         val metrics = resources.displayMetrics
         val maxX = (metrics.widthPixels - viewWidth - dp(6)).coerceAtLeast(0)
-        // Safe-Zone avoids bottom 42% of screen where Brawl Stars movement/super controls reside
-        val safeMaxY = if (prefs.state.value.safeTouchZonesEnabled) {
-            (metrics.heightPixels * 0.56f - viewHeight).roundToInt().coerceAtLeast(dp(24))
+        val safeMaxY = if (prefs.state.value.safeTouchZonesEnabled && !isExpanded) {
+            (metrics.heightPixels * 0.56f - viewHeight).roundToInt().coerceAtLeast(dp(20))
         } else {
-            (metrics.heightPixels - viewHeight - dp(12)).coerceAtLeast(dp(24))
+            (metrics.heightPixels - viewHeight - dp(12)).coerceAtLeast(dp(20))
         }
-        return rawX.coerceIn(dp(6), maxX) to rawY.coerceIn(dp(24), safeMaxY)
+        return rawX.coerceIn(dp(6), maxX) to rawY.coerceIn(dp(20), safeMaxY)
     }
 
     private fun snapToSafeEdge(view: View, params: WindowManager.LayoutParams) {
@@ -461,7 +740,7 @@ class FloatingPanelService : Service() {
 
     private fun applyStyling(state: AsxarState) {
         val alphaInt = (state.overlayAlpha.coerceIn(0.35f, 0.96f) * 255).roundToInt()
-        val bgColor = Color.argb(alphaInt, 10, 14, 24)
+        val bgColor = Color.argb(alphaInt, 8, 10, 18)
         val strokeHex = when (state.accentTheme) {
             AccentTheme.RED_PURPLE -> "#FF2E4C"
             AccentTheme.RED_BLUE -> "#FF2E4C"
@@ -485,15 +764,8 @@ class FloatingPanelService : Service() {
         collapsedOrb?.background = orbBg
         collapsedOrb?.setTextColor(Color.parseColor(strokeHex))
 
-        safeZoneBadge?.text = if (state.safeTouchZonesEnabled) {
-            "Safe Zone: ON (Controls Clear)"
-        } else {
-            "Safe Zone: Free Placement"
-        }
-        safeZoneBadge?.setTextColor(
-            Color.parseColor(if (state.safeTouchZonesEnabled) "#34D399" else "#F59E0B")
-        )
-        hudToggleBtn?.text = if (state.safeTouchZonesEnabled) "Safe:ON" else "Safe:OFF"
+        updateTabVisuals()
+        renderCategoryModules(state)
     }
 
     private fun startTelemetryLoops() {
@@ -508,16 +780,10 @@ class FloatingPanelService : Service() {
                 val state = prefs.state.value
                 val snap = DeviceTelemetry.readSnapshot(this@FloatingPanelService)
                 val parts = mutableListOf<String>()
-                if (state.showFpsInOverlay) parts += "${latestFps}fps/${snap.displayRefreshHz}Hz"
-                if (state.showRamInOverlay) parts += "${snap.availRamMb}MB free"
-                if (state.showBatteryInOverlay) {
-                    parts += "${snap.batteryPercent}% (${snap.batteryTempC.roundToInt()}°C)"
-                }
-                telemetryLine?.text = if (parts.isEmpty()) {
-                    "Telemetry hidden in settings"
-                } else {
-                    parts.joinToString(" · ")
-                }
+                if (state.showFpsInOverlay && state.modMenu.fpsCounter) parts += "${latestFps}fps/${snap.displayRefreshHz}Hz"
+                if (state.showRamInOverlay) parts += "${snap.availRamMb}MB"
+                if (state.showBatteryInOverlay) parts += "${snap.batteryTempC.roundToInt()}°C"
+                telemetryLine?.text = if (parts.isEmpty()) "HUD Telemetry Hidden" else parts.joinToString(" · ")
                 delay(1000L)
             }
         }
@@ -534,9 +800,9 @@ class FloatingPanelService : Service() {
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
             setTextColor(Color.parseColor("#F1F5F9"))
             gravity = Gravity.CENTER
-            setPadding(dp(10), dp(6), dp(10), dp(6))
+            setPadding(dp(12), dp(6), dp(12), dp(6))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#182238"))
+                setColor(Color.parseColor("#181226"))
                 cornerRadius = dp(8).toFloat()
                 setStroke(dp(1), Color.parseColor(strokeColorHex))
             }
@@ -547,6 +813,12 @@ class FloatingPanelService : Service() {
     private fun spacer(widthPx: Int): View {
         return View(this).apply {
             layoutParams = LinearLayout.LayoutParams(widthPx, 1)
+        }
+    }
+
+    private fun verticalGap(heightPx: Int): View {
+        return View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(1, heightPx)
         }
     }
 

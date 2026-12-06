@@ -1,5 +1,6 @@
 package com.asxar.azam
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -53,8 +54,11 @@ import com.asxar.azam.ui.theme.AsxarColors
 
 class MainActivity : ComponentActivity() {
 
+    private val pendingRouteState = mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingRouteState.value = intent?.getStringExtra("open_route")
 
         val darkBarColor = AsxarColors.DeepBlack.toArgb()
         enableEdgeToEdge(
@@ -103,6 +107,8 @@ class MainActivity : ComponentActivity() {
                         prefs = prefs,
                         hasOverlayPermission = hasOverlayPerm,
                         brawlStarsInstalled = brawlStarsInstalled,
+                        pendingRoute = pendingRouteState.value,
+                        onClearPendingRoute = { pendingRouteState.value = null },
                         onExitApp = {
                             Force120FpsManager.applyForce120Fps(this@MainActivity, false, false)
                             ScreenDetectionService.stop(this@MainActivity)
@@ -112,6 +118,15 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val route = intent.getStringExtra("open_route")
+        if (!route.isNullOrBlank()) {
+            pendingRouteState.value = route
         }
     }
 
@@ -128,11 +143,22 @@ private fun AsxarNavHost(
     prefs: AppPreferences,
     hasOverlayPermission: Boolean,
     brawlStarsInstalled: Boolean,
+    pendingRoute: String?,
+    onClearPendingRoute: () -> Unit,
     onExitApp: () -> Unit
 ) {
     val navController = rememberNavController()
     val state by prefs.state.collectAsStateWithLifecycle()
     val transitionDuration = if (state.performanceModeEnabled) 60 else 180
+
+    LaunchedEffect(pendingRoute) {
+        if (!pendingRoute.isNullOrBlank()) {
+            navController.navigate(pendingRoute) {
+                launchSingleTop = true
+            }
+            onClearPendingRoute()
+        }
+    }
 
     NavHost(
         navController = navController,

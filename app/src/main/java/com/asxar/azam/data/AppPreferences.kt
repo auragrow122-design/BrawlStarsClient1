@@ -73,11 +73,13 @@ data class AsxarState(
     val tcEspShowDistance: Boolean = true,
     val tcEspShowHealth: Boolean = true,
     val tcEspShowBoxes: Boolean = true,
+    val tcCurveShotEnabled: Boolean = false,
     val tcActivePresetName: String = "Balanced Arena",
+    val modMenu: ModMenuConfig = ModMenuConfig(),
     val screenDetectionRunning: Boolean = false,
     val enemyDetectionEnabled: Boolean = true,
-    val enemyHighlightEnabled: Boolean = true,
-    val detectionAlertEnabled: Boolean = true,
+    val enemyHighlightEnabled: Boolean = false,
+    val detectionAlertEnabled: Boolean = false,
     val visionSensitivity: Float = 0.65f,
     val visionScanIntervalMs: Int = 160,
     val screenDetectionsTotal: Int = 0,
@@ -163,11 +165,13 @@ class AppPreferences private constructor(context: Context) {
             tcEspShowDistance = prefs.getBoolean(KEY_TC_ESP_DIST, true),
             tcEspShowHealth = prefs.getBoolean(KEY_TC_ESP_HP, true),
             tcEspShowBoxes = prefs.getBoolean(KEY_TC_ESP_BOXES, true),
+            tcCurveShotEnabled = prefs.getBoolean(KEY_TC_CURVE_SHOT, false),
             tcActivePresetName = prefs.getString(KEY_TC_ACTIVE_PRESET, "Balanced Arena") ?: "Balanced Arena",
+            modMenu = ModMenuConfig.deserialize(prefs.getString(KEY_MOD_MENU, null)),
             screenDetectionRunning = false,
             enemyDetectionEnabled = prefs.getBoolean(KEY_ENEMY_DETECTION, true),
-            enemyHighlightEnabled = prefs.getBoolean(KEY_ENEMY_HIGHLIGHT, true),
-            detectionAlertEnabled = prefs.getBoolean(KEY_DETECTION_ALERT, true),
+            enemyHighlightEnabled = prefs.getBoolean(KEY_ENEMY_HIGHLIGHT, false),
+            detectionAlertEnabled = prefs.getBoolean(KEY_DETECTION_ALERT, false),
             visionSensitivity = prefs.getFloat(KEY_VISION_SENSITIVITY, 0.65f).coerceIn(0.2f, 1.0f),
             visionScanIntervalMs = prefs.getInt(KEY_VISION_INTERVAL_MS, 160).coerceIn(100, 350),
             screenDetectionsTotal = prefs.getInt(KEY_SCREEN_DETECTIONS_TOTAL, 0),
@@ -189,6 +193,22 @@ class AppPreferences private constructor(context: Context) {
         saveToPrefs(next)
     }
 
+    fun updateModMenu(transform: (ModMenuConfig) -> ModMenuConfig) {
+        update { current ->
+            val nextMenu = transform(current.modMenu)
+            current.copy(
+                modMenu = nextMenu,
+                tcAutoAimEnabled = nextMenu.aimAssist || nextMenu.aimBot,
+                tcTriggerBotEnabled = nextMenu.triggerBot,
+                tcAutoDodgeEnabled = nextMenu.autoDodge,
+                tcEspEnabled = nextMenu.esp,
+                tcCurveShotEnabled = nextMenu.naniControl,
+                force120FpsEnabled = nextMenu.unlockFps,
+                fps120ModeEnabled = nextMenu.unlockFps
+            )
+        }
+    }
+
     fun appendLog(message: String) {
         val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
         val entry = "[$time] $message"
@@ -200,7 +220,7 @@ class AppPreferences private constructor(context: Context) {
 
     fun saveTrainingPreset(slot: Int, customName: String? = null) {
         val s = _state.value
-        val presetName = customName?.takeIf { it.isNotBlank() } ?: when (slot) {
+        val presetName = customName?.takeIf { it.isNotBlank() }?.replace("|", "") ?: when (slot) {
             1 -> "Slot 1 · Legit"
             2 -> "Slot 2 · Arena"
             else -> "Slot 3 · Reflex"
@@ -222,11 +242,12 @@ class AppPreferences private constructor(context: Context) {
             s.tcEspEnabled,
             s.tcEspShowDistance,
             s.tcEspShowHealth,
-            s.tcEspShowBoxes
+            s.tcEspShowBoxes,
+            s.modMenu.serialize().replace("|", "")
         ).joinToString("|")
         prefs.edit().putString("$KEY_TC_PRESET_PREFIX$slot", payload).apply()
         update { it.copy(tcActivePresetName = presetName) }
-        appendLog("Saved Training Config '$presetName' to slot $slot")
+        appendLog("Saved Mod Menu Config '$presetName' to slot $slot")
     }
 
     fun getPresetDisplayName(slot: Int): String {
@@ -264,7 +285,16 @@ class AppPreferences private constructor(context: Context) {
                         tcEspShowDistance = true,
                         tcEspShowHealth = true,
                         tcEspShowBoxes = true,
-                        tcActivePresetName = "Legit Practice"
+                        tcActivePresetName = "Legit Practice",
+                        modMenu = it.modMenu.copy(
+                            aimBot = false,
+                            aimAssist = true,
+                            autoAttack = false,
+                            triggerBot = true,
+                            autoDodge = true,
+                            killAura = false,
+                            esp = true
+                        )
                     )
                 }
                 2 -> update {
@@ -285,7 +315,14 @@ class AppPreferences private constructor(context: Context) {
                         tcEspShowDistance = true,
                         tcEspShowHealth = true,
                         tcEspShowBoxes = true,
-                        tcActivePresetName = "Balanced Arena"
+                        tcActivePresetName = "Balanced Arena",
+                        modMenu = it.modMenu.copy(
+                            aimBot = false,
+                            aimAssist = true,
+                            triggerBot = true,
+                            autoDodge = true,
+                            esp = true
+                        )
                     )
                 }
                 else -> update {
@@ -306,7 +343,18 @@ class AppPreferences private constructor(context: Context) {
                         tcEspShowDistance = true,
                         tcEspShowHealth = true,
                         tcEspShowBoxes = true,
-                        tcActivePresetName = "Max Reflex"
+                        tcActivePresetName = "Max Reflex",
+                        modMenu = it.modMenu.copy(
+                            aimBot = true,
+                            aimAssist = true,
+                            autoAttack = true,
+                            triggerBot = true,
+                            autoDodge = true,
+                            killAura = true,
+                            autoSuper = true,
+                            esp = true,
+                            tracers = true
+                        )
                     )
                 }
             }
@@ -317,27 +365,50 @@ class AppPreferences private constructor(context: Context) {
         val p = raw.split("|")
         if (p.size >= 17) {
             update { current ->
+                val restoredMenu = if (p.size >= 18 && p[17].isNotBlank()) {
+                    ModMenuConfig.deserialize(p[17])
+                } else {
+                    current.modMenu
+                }
+                val autoAim = p[1].toBooleanStrictOrNull() ?: current.tcAutoAimEnabled
+                val trig = p[7].toBooleanStrictOrNull() ?: current.tcTriggerBotEnabled
+                val dodge = p[10].toBooleanStrictOrNull() ?: current.tcAutoDodgeEnabled
+                val espOn = p[13].toBooleanStrictOrNull() ?: current.tcEspEnabled
+                val syncedMenu = if (p.size >= 18 && p[17].isNotBlank()) {
+                    restoredMenu
+                } else {
+                    restoredMenu.copy(
+                        aimAssist = autoAim,
+                        triggerBot = trig,
+                        autoDodge = dodge,
+                        esp = espOn
+                    )
+                }
                 current.copy(
                     tcActivePresetName = p[0],
-                    tcAutoAimEnabled = p[1].toBooleanStrictOrNull() ?: current.tcAutoAimEnabled,
+                    tcAutoAimEnabled = syncedMenu.aimBot || syncedMenu.aimAssist,
                     tcAimRadiusPx = p[2].toIntOrNull()?.coerceIn(80, 340) ?: current.tcAimRadiusPx,
                     tcAimSpeed = p[3].toFloatOrNull()?.coerceIn(0.15f, 1.0f) ?: current.tcAimSpeed,
                     tcAimFovDeg = p[4].toIntOrNull()?.coerceIn(30, 180) ?: current.tcAimFovDeg,
                     tcAimSmoothness = p[5].toFloatOrNull()?.coerceIn(0.05f, 0.95f) ?: current.tcAimSmoothness,
                     tcTargetSelection = runCatching { TargetSelectionMode.valueOf(p[6]) }.getOrDefault(current.tcTargetSelection),
-                    tcTriggerBotEnabled = p[7].toBooleanStrictOrNull() ?: current.tcTriggerBotEnabled,
+                    tcTriggerBotEnabled = syncedMenu.triggerBot,
                     tcTriggerDelayMs = p[8].toIntOrNull()?.coerceIn(0, 350) ?: current.tcTriggerDelayMs,
                     tcTriggerSensitivity = p[9].toFloatOrNull()?.coerceIn(0.2f, 1.0f) ?: current.tcTriggerSensitivity,
-                    tcAutoDodgeEnabled = p[10].toBooleanStrictOrNull() ?: current.tcAutoDodgeEnabled,
+                    tcAutoDodgeEnabled = syncedMenu.autoDodge,
                     tcDodgeDirection = runCatching { DodgeDirectionMode.valueOf(p[11]) }.getOrDefault(current.tcDodgeDirection),
                     tcDodgeReactionMs = p[12].toIntOrNull()?.coerceIn(40, 350) ?: current.tcDodgeReactionMs,
-                    tcEspEnabled = p[13].toBooleanStrictOrNull() ?: current.tcEspEnabled,
+                    tcEspEnabled = syncedMenu.esp,
                     tcEspShowDistance = p[14].toBooleanStrictOrNull() ?: current.tcEspShowDistance,
                     tcEspShowHealth = p[15].toBooleanStrictOrNull() ?: current.tcEspShowHealth,
-                    tcEspShowBoxes = p[16].toBooleanStrictOrNull() ?: current.tcEspShowBoxes
+                    tcEspShowBoxes = p[16].toBooleanStrictOrNull() ?: current.tcEspShowBoxes,
+                    tcCurveShotEnabled = syncedMenu.naniControl,
+                    force120FpsEnabled = syncedMenu.unlockFps,
+                    fps120ModeEnabled = syncedMenu.unlockFps,
+                    modMenu = syncedMenu
                 )
             }
-            appendLog("Loaded Training Config '${p[0]}'")
+            appendLog("Loaded Mod Menu Config '${p[0]}'")
         }
     }
 
@@ -360,10 +431,12 @@ class AppPreferences private constructor(context: Context) {
                 tcEspShowDistance = true,
                 tcEspShowHealth = true,
                 tcEspShowBoxes = true,
-                tcActivePresetName = "Balanced Arena"
+                tcCurveShotEnabled = false,
+                tcActivePresetName = "Balanced Arena",
+                modMenu = ModMenuConfig()
             )
         }
-        appendLog("Training Client settings reset to Balanced Arena")
+        appendLog("Mod Menu & Training Arena reset to Balanced Arena defaults")
     }
 
     fun recordAimDrill(reactionMs: Int, accuracyPct: Int) {
@@ -443,7 +516,9 @@ class AppPreferences private constructor(context: Context) {
             .putBoolean(KEY_TC_ESP_DIST, s.tcEspShowDistance)
             .putBoolean(KEY_TC_ESP_HP, s.tcEspShowHealth)
             .putBoolean(KEY_TC_ESP_BOXES, s.tcEspShowBoxes)
+            .putBoolean(KEY_TC_CURVE_SHOT, s.tcCurveShotEnabled)
             .putString(KEY_TC_ACTIVE_PRESET, s.tcActivePresetName)
+            .putString(KEY_MOD_MENU, s.modMenu.serialize())
             .putBoolean(KEY_ENEMY_DETECTION, s.enemyDetectionEnabled)
             .putBoolean(KEY_ENEMY_HIGHLIGHT, s.enemyHighlightEnabled)
             .putBoolean(KEY_DETECTION_ALERT, s.detectionAlertEnabled)
@@ -505,8 +580,10 @@ class AppPreferences private constructor(context: Context) {
         private const val KEY_TC_ESP_DIST = "tc_esp_dist"
         private const val KEY_TC_ESP_HP = "tc_esp_hp"
         private const val KEY_TC_ESP_BOXES = "tc_esp_boxes"
+        private const val KEY_TC_CURVE_SHOT = "tc_curve_shot"
         private const val KEY_TC_ACTIVE_PRESET = "tc_active_preset"
         private const val KEY_TC_PRESET_PREFIX = "tc_preset_slot_"
+        private const val KEY_MOD_MENU = "mod_menu_config_v1"
         private const val KEY_ENEMY_DETECTION = "enemy_detection"
         private const val KEY_ENEMY_HIGHLIGHT = "enemy_highlight"
         private const val KEY_DETECTION_ALERT = "detection_alert"

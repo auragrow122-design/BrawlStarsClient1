@@ -117,7 +117,7 @@ object EnemyVisionAnalyzer {
         }
 
         val queue = IntArray(totalCells)
-        val maxClusterArea = (totalCells * 0.28f).toInt()
+        val maxClusterArea = (totalCells * 0.07f).toInt().coerceAtLeast(10)
         val rawCandidates = mutableListOf<DetectedVisualBox>()
         var nextId = 1
 
@@ -201,17 +201,21 @@ object EnemyVisionAnalyzer {
                     else -> "Center"
                 }
 
-                val confidence = (0.54f + (count.coerceAtMost(24) / 24f) * 0.42f).coerceIn(0.55f, 0.97f)
-                rawCandidates += DetectedVisualBox(
-                    id = nextId++,
-                    leftNorm = leftNorm,
-                    topNorm = topNorm,
-                    rightNorm = rightNorm,
-                    bottomNorm = bottomNorm,
-                    confidence = confidence,
-                    clusterCells = count,
-                    zoneLabel = "$vertZone · $horizZone"
-                )
+                val widthNorm = rightNorm - leftNorm
+                val heightNorm = bottomNorm - topNorm
+                if (widthNorm <= 0.34f && heightNorm <= 0.44f) {
+                    val confidence = (0.54f + (count.coerceAtMost(24) / 24f) * 0.42f).coerceIn(0.55f, 0.97f)
+                    rawCandidates += DetectedVisualBox(
+                        id = nextId++,
+                        leftNorm = leftNorm,
+                        topNorm = topNorm,
+                        rightNorm = rightNorm,
+                        bottomNorm = bottomNorm,
+                        confidence = confidence,
+                        clusterCells = count,
+                        zoneLabel = "$vertZone · $horizZone"
+                    )
+                }
             }
         }
 

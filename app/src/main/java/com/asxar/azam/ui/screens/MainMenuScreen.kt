@@ -509,10 +509,10 @@ fun MainMenuScreen(
             onClick = onOpenTriggerBot
         )
 
-        // Dedicated TRAINING CLIENT Entry (Isolated Training Mode)
+        // Dedicated TRAINING CLIENT / MOD MENU Entry (Isolated Training Mode)
         MenuRowButton(
-            title = "TRAINING MODE (CLIENT)",
-            subtitle = "Демо-тренажёр · Auto Aim, Trigger Bot, Auto Dodge, ESP & Configs (${state.tcActivePresetName}) · Не влияет на реальную игру",
+            title = "MOD MENU · TRAINING MODE",
+            subtitle = "Combat (12) · Visuals (11) · Custom (Skins/World/HUD) · Misc (10) · Не влияет на реальную игру",
             icon = Icons.Default.CenterFocusStrong,
             accent = AsxarColors.NeonCrimson,
             onClick = onOpenTrainingClient
